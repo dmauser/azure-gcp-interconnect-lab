@@ -1,0 +1,129 @@
+
+Routing dump  2026-12-10 12:44:34
+  gateway : ergw-mcilab (rg-mcilab-azure)
+  gcp     : project <gcp-project-id>, VPC vpc-mcilab
+
+=== Azure 1/4  ExpressRoute gateway - LEARNED routes (inbound) ===
+
+network       origin  asPath      sourcePeer  nextHop    weight
+-------       ------  ------      ----------  -------    ------
+10.100.0.0/24 Network             10.100.0.13             32768
+10.100.1.0/24 Network             10.100.0.13             32768
+10.200.0.0/16 EBgp    12076-16550 10.100.0.7  10.100.0.7  32769
+10.200.0.0/16 EBgp    12076-16550 10.100.0.5  10.100.0.5  32769
+10.200.0.0/16 EBgp    12076-16550 10.100.0.4  10.100.0.4  32769
+10.200.0.0/16 EBgp    12076-16550 10.100.0.6  10.100.0.6  32769
+
+
+  origin Network = local VNet prefix; origin EBgp = learned across the interconnect.
+
+=== Azure 2/4  BGP peer status ===
+
+neighbor     asn state     connectedDuration routesReceived messagesSent messagesReceived
+--------     --- -----     ----------------- -------------- ------------ ----------------
+10.100.0.4 12076 Connected 00:03:47.9466693               1           11               12
+10.100.0.5 12076 Connected 00:03:48.3528716               1           11               12
+10.100.0.6 12076 Connected 00:03:47.0028718               1           11               12
+10.100.0.7 12076 Connected 00:03:47.9622956               1           11               12
+
+
+  A short connectedDuration means the session recently re-established.
+
+=== Azure 3/4  ExpressRoute gateway - ADVERTISED routes (outbound) ===
+  peer 10.100.0.4
+
+network       origin asPath nextHop
+-------       ------ ------ -------
+10.100.0.0/24 Igp    65515  10.100.0.13
+10.100.1.0/24 Igp    65515  10.100.0.13
+
+
+  peer 10.100.0.5
+
+network       origin asPath nextHop
+-------       ------ ------ -------
+10.100.0.0/24 Igp    65515  10.100.0.13
+10.100.1.0/24 Igp    65515  10.100.0.13
+
+
+  peer 10.100.0.6
+
+network       origin asPath nextHop
+-------       ------ ------ -------
+10.100.0.0/24 Igp    65515  10.100.0.13
+10.100.1.0/24 Igp    65515  10.100.0.13
+
+
+  peer 10.100.0.7
+
+network       origin asPath nextHop
+-------       ------ ------ -------
+10.100.0.0/24 Igp    65515  10.100.0.13
+10.100.1.0/24 Igp    65515  10.100.0.13
+
+
+
+=== Azure 4/4  Effective routes on the VM NIC (data plane) ===
+
+source                state  addressPrefix     nextHopType           nextHopIp
+------                -----  -------------     -----------           ---------
+Default               Active 10.100.1.0/24     VnetLocal             
+VirtualNetworkGateway Active 10.200.0.0/16     VirtualNetworkGateway 10.118.63.52,10.118.63.60,10.201.224.244,10.201.22…
+Default               Active 0.0.0.0/0         Internet              
+Default               Active 10.0.0.0/8        None                  
+Default               Active 127.0.0.0/8       None                  
+Default               Active 100.96.0.0/11     None                  
+... (86 platform default routes with nextHopType None omitted)
+Default               Active 10.100.0.0/24     VNetGlobalPeering     
+
+
+  nextHopType VirtualNetworkGateway on the GCP prefix is the one that matters.
+
+=== GCP 1/4  Partner Cross-Cloud Interconnect transport ===
+
+name            state  bandwidth remoteProfile advertised    peeringNetwork
+----            -----  --------- ------------- ----------    --------------
+tr-mcilab-azure ACTIVE BPS_1G    azure-eastus  10.200.0.0/16 projects/<project-number>/global/networks/transport-4d5b785912…
+
+
+  advertisedRoutes is what GCP sends to Azure, on top of anything exported over the peering.
+
+=== GCP 2/4  VPC peering to the transport ===
+
+name                  state  stateDetails                                importCustomRoutes exportCustomRoutes stackType
+----                  -----  ------------                                ------------------ ------------------ ---------
+peer-mcilab-transport ACTIVE [2026-12-10T08:59:02.879-08:00]: Connected.               True               True IPV4_ONLY
+
+
+  importCustomRoutes must be true, or the Azure prefixes never reach the VPC.
+
+=== GCP 3/4  Routes over the peering (INCOMING = from Azure, OUTGOING = to Azure) ===
+  INCOMING
+
+destRange     type                  nextHopRegion priority imported
+---------     ----                  ------------- -------- --------
+10.100.0.0/24 DYNAMIC_PEERING_ROUTE us-east4             0     True
+10.100.0.0/24 DYNAMIC_PEERING_ROUTE us-east4             0     True
+10.100.1.0/24 DYNAMIC_PEERING_ROUTE us-east4             0     True
+10.100.1.0/24 DYNAMIC_PEERING_ROUTE us-east4             0     True
+
+
+  OUTGOING
+
+destRange     type                 nextHopRegion priority imported
+---------     ----                 ------------- -------- --------
+10.200.1.0/24 SUBNET_PEERING_ROUTE us-east4             0     True
+
+
+  imported=false on an INCOMING row means GCP received it but did not install it.
+
+=== GCP 4/4  VPC routing table ===
+
+name                             destRange     priority nextHop
+----                             ---------     -------- -------
+default-route-d6dd6e8d72dfe913   0.0.0.0/0         1000 default-internet-gateway
+default-route-r-5d10071e2686d45f 10.200.1.0/24        0 vpc-mcilab
+
+
+  Lists static and subnet routes only. Peering-imported dynamic routes appear in section 3.
+

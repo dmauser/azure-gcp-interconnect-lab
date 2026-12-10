@@ -1,0 +1,18 @@
+#!/bin/bash
+# GCE runs metadata_startup_script on EVERY boot, so this is idempotent.
+set -eux
+
+if [ ! -f /var/lib/lab-tools-installed ]; then
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -y
+  apt-get install -y iperf3 traceroute tcpdump mtr-tiny netcat-openbsd || true
+  touch /var/lib/lab-tools-installed
+fi
+
+# ExpressRoute supports a maximum TCP/UDP payload of 1400 bytes and does not
+# fragment. The VPC MTU already hands the VM ${mtu} over DHCP; this clamp is a
+# belt-and-braces guard in case the image ignores the DHCP MTU option.
+IFACE=$(ip -o -4 route show to default | awk '{print $5}' | head -n1)
+if [ -n "$IFACE" ]; then
+  ip link set dev "$IFACE" mtu ${mtu}
+fi

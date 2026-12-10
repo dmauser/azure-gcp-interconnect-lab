@@ -1,0 +1,101 @@
+# Copy to terraform.tfvars and fill in.
+#   cp terraform.tfvars.example terraform.tfvars
+#
+# Easier: `pwsh scripts/00-configure.ps1` discovers all of this and writes
+# terraform.tfvars for you. terraform.tfvars is gitignored - never commit it.
+
+##############################################################################
+# REQUIRED - identity. No defaults, so the lab cannot silently deploy into
+# whatever subscription or project happens to be current.
+##############################################################################
+
+azure_subscription_id = "00000000-0000-0000-0000-000000000000"
+gcp_project_id        = "my-gcp-project"
+
+# Optional: omit to let the azurerm provider infer the tenant from `az login`.
+# azure_tenant_id = "00000000-0000-0000-0000-000000000000"
+
+##############################################################################
+# REQUIRED - where the interconnect comes from
+##############################################################################
+
+# "existing" (default) - attach to a circuit + GCP transport you already own.
+# "create"             - Terraform builds the pair. The GCP transport is
+#                        BILLED; see the README before enabling.
+interconnect_mode = "existing"
+
+# --- interconnect_mode = "existing" only -----------------------------------
+# Discover these with: pwsh scripts/01-discover.ps1
+
+# Your Multicloud Interconnect circuit (SKU tier MultiCloud, provider GCP).
+express_route_circuit_id = "/subscriptions/.../resourceGroups/.../providers/Microsoft.Network/expressRouteCircuits/..."
+
+# The Partner Cross-Cloud Interconnect transport paired with that circuit, and
+# its Google-managed peering network (the lab VPC peers with it):
+#   gcloud network-connectivity transports describe <name> --region us-east4 \
+#     --format="value(peeringNetwork)"
+gcp_transport_name            = "REPLACE-ME"
+gcp_transport_peering_network = "projects/REPLACE-ME/global/networks/REPLACE-ME"
+
+# --- interconnect_mode = "create" only -------------------------------------
+# Leave the existing-mode values above unset and uncomment these instead.
+# interconnect_peering_location = "useast"         # Azure side
+# gcp_remote_transport_profile  = "azure-eastus"   # GCP side, us-east4
+# interconnect_bandwidth_mbps   = 1000             # 1 Gbps is the only preview option
+# azure_partner_account_id      = null             # defaults to gcp_project_id
+# azure_mci_api_version         = "2025-09-01"     # earlier versions omit activationKey
+
+##############################################################################
+# REQUIRED - placement
+#
+# A MultiCloud circuit behaves as a LOCAL circuit: the gateway MUST sit in the
+# Azure region matching the circuit's peering location ("useast" -> eastus).
+# The VM lives in a peered spoke, which may be elsewhere.
+##############################################################################
+
+azure_hub_location = "eastus"
+azure_location     = "eastus2"
+
+# GCP region must be local to the interconnect: azure-eastus lives in us-east4.
+gcp_region = "us-east4"
+gcp_zone   = "us-east4-a"
+
+##############################################################################
+# Optional overrides
+##############################################################################
+
+# prefix           = "mcilab"
+# gcp_machine_type = "e2-micro"
+
+# Demo mode: build both landing zones and the ExpressRoute gateway, but leave
+# the clouds unjoined so the link can be completed live. Flip to true and
+# re-apply to finish it.
+# create_interconnect = false
+
+# Pin your public IP instead of auto-detecting it via ifconfig.me.
+# my_public_ip = "203.0.113.4/32"
+
+# Reuse an existing key instead of generating a lab-scoped one.
+# ssh_public_key = "ssh-rsa AAAA..."
+
+# Daily auto-shutdown for the Azure VM (24h HHmm). null disables it.
+# azure_auto_shutdown_time     = "2000"
+# azure_auto_shutdown_timezone = "Central Standard Time"
+
+##############################################################################
+# Observability
+##############################################################################
+
+# Log Analytics workspace + Connection Monitor (continuous cross-cloud probe).
+# enable_observability = true
+
+# VNet flow logs -> storage account. OFF by default: flow logs write with the
+# storage ACCOUNT KEY, and many subscriptions deny that via Azure Policy.
+# enable_flow_logs = false
+
+# Two-vantage latency probe (ACI in the hub + collector/dashboard on the VM).
+# enable_latency_probe = true
+
+# tags = {
+#   owner = "you"
+# }

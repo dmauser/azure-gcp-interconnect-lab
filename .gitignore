@@ -1,0 +1,45 @@
+# Terraform
+**/.terraform/*
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+tfplan
+*.tfplan
+*.log
+
+# Generated SSH keys - never commit
+ssh/
+*.pem
+*.ppk
+id_rsa*
+id_ed25519*
+
+# Discovery output (contains project/resource identifiers)
+discovery.json
+discovery/
+
+# Local route dumps from scripts/04-routes.* (contain live public IPs)
+routes.txt
+routes-*.txt
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
+
+# Python bytecode from local syntax checks of the probe scripts
+__pycache__/
+*.pyc
