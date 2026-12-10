@@ -89,6 +89,38 @@ empty subscription to a verified end-to-end path.
 
 ### End-to-end topology
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/az-gcp-interconnect-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/az-gcp-interconnect.svg">
+    <img src="docs/az-gcp-interconnect.svg" alt="Azure to Google Cloud Multicloud Interconnect — end-to-end path: an Azure spoke VNet peers to a hub VNet holding an ExpressRoute gateway, which connects to a MultiCloud-tier ExpressRoute circuit paired by activation key with a Google Partner Cross-Cloud Interconnect transport, landing in a Google-managed peering network that is VPC-peered to the lab VPC and its VM. A dashed measurement plane shows a Container Instances prober in the hub and the spoke VM both probing the GCP private IP and reporting to a collector on the VM." width="100%">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://app.diagrams.net/?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdmauser%2Fazure-gcp-interconnect-lab%2Fmain%2Fdocs%2Faz-gcp-interconnect.drawio">
+    <img alt="Open in diagrams.net" src="https://img.shields.io/badge/Open%20in-diagrams.net-F08705?logo=diagramsdotnet&logoColor=white">
+  </a>
+</p>
+
+The dotted teal edges are the **measurement plane**. They observe the path; they never
+carry it. Nothing about the circuit, the transport, the VPC peering or the gateway changes
+when the probe is enabled.
+
+> [!NOTE]
+> **Why the VM is in East US 2 while the gateway is in East US.** This is not a design
+> choice — it is two constraints colliding. A `MultiCloud` circuit is evaluated as a *Local*
+> circuit, so its gateway can only attach to the region matching the circuit's peering
+> location (`useast` → East US). But the subscription this lab was built on could not
+> deploy VMs in East US (every VM SKU restricted at `Location` scope). Gateways are not
+> VMs, so only the VM had to move. Hence the hub/spoke split, and hence the
+> [latency probe](#latency-probe) — it measures how much of the end-to-end latency is this
+> forced extra hop rather than the interconnect. Full detail in
+> [Why hub/spoke instead of one VNet](#why-hubspoke-instead-of-one-vnet).
+
+<details>
+<summary><b>Same topology as a Mermaid diagram</b> — renders inline, easier to diff in pull requests</summary>
+
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontFamily":"Segoe UI, Helvetica, Arial, sans-serif","lineColor":"#8C9AAB","edgeLabelBackground":"#EDF2F7"}}}%%
 flowchart TB
@@ -142,20 +174,7 @@ flowchart TB
     style GCPC  fill:#0F2417,stroke:#34A853,stroke-width:2px,color:#81C995
 ```
 
-The dotted teal edges are the **measurement plane**. They observe the path; they never
-carry it. Nothing about the circuit, the transport, the VPC peering or the gateway changes
-when the probe is enabled.
-
-> [!NOTE]
-> **Why the VM is in East US 2 while the gateway is in East US.** This is not a design
-> choice — it is two constraints colliding. A `MultiCloud` circuit is evaluated as a *Local*
-> circuit, so its gateway can only attach to the region matching the circuit's peering
-> location (`useast` → East US). But the subscription this lab was built on could not
-> deploy VMs in East US (every VM SKU restricted at `Location` scope). Gateways are not
-> VMs, so only the VM had to move. Hence the hub/spoke split, and hence the
-> [latency probe](#latency-probe) — it measures how much of the end-to-end latency is this
-> forced extra hop rather than the interconnect. Full detail in
-> [Why hub/spoke instead of one VNet](#why-hubspoke-instead-of-one-vnet).
+</details>
 
 ### The one thing to understand first
 
@@ -247,9 +266,10 @@ prefix to GCP automatically.
 │   ├── cloudinit/        MTU 1400 clamp, probe + collector on the Azure VM
 │   └── probe/            prober.py · collector.py
 ├── scripts/              00-prereqs · gcp-login · 00-configure · 01-discover · 02-verify
-│                         04-routes · 05-latency · 99-destroy
+│                         04-routes · 05-latency · 99-destroy · render-diagrams
 │                         (.ps1 everywhere, .sh twins for configure/verify/routes/latency/destroy)
 └── docs/                 control-plane.md · lessons-learned.md · sample-routes.txt
+                          az-gcp-interconnect.drawio (+ light/dark .svg exports)
 ```
 
 Every script is PowerShell-first; five of them ship a bash twin that takes the same flags.
@@ -265,6 +285,7 @@ There is no `03-` — the numbering gap is deliberate.
 | `04-routes` | `pwsh scripts/04-routes.ps1` | `./scripts/04-routes.sh` | Read-only routing dump on both ends. |
 | **`05-latency`** | **`pwsh scripts/05-latency.ps1`** | **`./scripts/05-latency.sh`** | **Reads the collector and prints the two vantage points' percentiles. See [Latency probe](#latency-probe).** |
 | `99-destroy` | `pwsh scripts/99-destroy.ps1` | `./scripts/99-destroy.sh` | Teardown, plus a check that nothing billable is left in either cloud. |
+| `render-diagrams` | `pwsh scripts/render-diagrams.ps1` | — | Re-exports `docs/az-gcp-interconnect.drawio` to the light and dark SVGs (needs draw.io desktop). |
 
 ---
 
