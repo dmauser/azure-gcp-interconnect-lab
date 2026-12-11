@@ -68,7 +68,7 @@ pwsh scripts/99-destroy.ps1       # when you are done - most of the cost is hour
 
 Two Linux VMs — one in each cloud — talk to each other over **private addresses only**,
 with no VPN, no public hops, and no BGP to configure. Terraform builds both landing zones
-and attaches them to the provider-managed interconnect; four commands take you from an
+and attaches them to the Multicloud managed interconnect; four commands take you from an
 empty subscription to a verified end-to-end path.
 
 | I want to… | Go to |
@@ -93,7 +93,7 @@ empty subscription to a verified end-to-end path.
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/az-gcp-interconnect-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/az-gcp-interconnect.svg">
-    <img src="docs/az-gcp-interconnect.svg" alt="Azure to Google Cloud Multicloud Interconnect — end-to-end path: an Azure spoke VNet peers to a hub VNet holding an ExpressRoute gateway, which connects to a MultiCloud-tier ExpressRoute circuit paired by activation key with a Google Partner Cross-Cloud Interconnect transport, landing in a Google-managed peering network that is VPC-peered to the lab VPC and its VM. A dashed measurement plane shows a Container Instances prober in the hub and the spoke VM both probing the GCP private IP and reporting to a collector on the VM." width="100%">
+    <img src="docs/az-gcp-interconnect.svg" alt="Azure to Google Cloud Multicloud Interconnect — end-to-end path: an Azure spoke VNet peers to a hub VNet holding an ExpressRoute gateway, which connects to a MultiCloud-tier ExpressRoute circuit paired by activation key with a Google Partner Cross-Cloud Interconnect transport over a Multicloud managed interconnect of two edges with two MACsec links each, landing in a Google-managed peering network that is VPC-peered to the lab VPC and its VM. A dashed measurement plane shows a Container Instances prober in the hub and the spoke VM both probing the GCP private IP and reporting to a collector on the VM." width="100%">
   </picture>
 </p>
 
@@ -140,11 +140,19 @@ flowchart TB
         AZSEC["nsg-mcilab-vm<br/>SSH from operator /32<br/>any from 10.200.0.0/16"]:::net
     end
 
-    subgraph EDGE["🔗 Provider-managed interconnect · existing, or built by Terraform"]
+    subgraph EDGE["🔗 Multicloud managed interconnect · existing, or built by Terraform"]
         direction TB
         CKT["<b>Multicloud Interconnect circuit</b><br/>erc-mcilab-gcp · tier MultiCloud<br/>provider GCP · peering location useast · azapi"]:::fabric
         TR["<b>Partner Cross-Cloud Interconnect transport</b><br/>tr-mcilab-azure · profile azure-eastus · BPS_1G<br/>advertisedRoutes 10.200.0.0/16"]:::fabric
         PN["<b>Google-managed peering network</b><br/>transport-…-vpc · MTU 8896"]:::fabric
+        subgraph E1["Edge 1 · MACsec"]
+            L1["Link 1 · MSEE 1 ⇄ Google edge"]:::fabric
+            L2["Link 2 · MSEE 2 ⇄ Google edge"]:::fabric
+        end
+        subgraph E2["Edge 2 · MACsec"]
+            L3["Link 3 · MSEE 3 ⇄ Google edge"]:::fabric
+            L4["Link 4 · MSEE 4 ⇄ Google edge"]:::fabric
+        end
     end
 
     subgraph GCPC["🟩 Google Cloud · your project · us-east4"]
@@ -156,7 +164,8 @@ flowchart TB
 
     AZVM ==>|"VNet peering · allow_gateway_transit + use_remote_gateways"| ERGW
     ERGW ==>|"ExpressRoute connection · conn-mcilab-to-gcp"| CKT
-    CKT <==>|"managed underlay · BGP owned by the providers<br/>AS 12076 ⇄ AS 16550"| TR
+    CKT --- L1 & L2 & L3 & L4
+    L1 & L2 & L3 & L4 --- TR
     TR ==> PN
     PN <==>|"DYNAMIC_PEERING_ROUTE in · SUBNET_PEERING_ROUTE out"| PEER
     PEER ==> GCPVM
