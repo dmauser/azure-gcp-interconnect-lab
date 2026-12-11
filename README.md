@@ -51,8 +51,8 @@ pwsh scripts/99-destroy.ps1       # when you are done - most of the cost is hour
   pwsh scripts/04-routes.ps1                 # both ends, incl. BGP peer status - bash: ./scripts/04-routes.sh
 
   # or straight from the gateway
-  az network vnet-gateway list-learned-routes  -g rg-mcilab-azure -n ergw-mcilab -o table
-  az network vnet-gateway list-bgp-peer-status -g rg-mcilab-azure -n ergw-mcilab -o table
+  az network vnet-gateway list-learned-routes  -g rg-mcilab-gcp -n ergw-mcilab -o table
+  az network vnet-gateway list-bgp-peer-status -g rg-mcilab-gcp -n ergw-mcilab -o table
   ```
 
   Annotated healthy output for both clouds: [docs/control-plane.md](docs/control-plane.md).
@@ -272,6 +272,7 @@ prefix to GCP automatically.
 │   ├── interconnect.tf   only used when interconnect_mode = "create"
 │   ├── latency-probe.tf  ACI prober in the hub (optional)
 │   ├── observability.tf  Log Analytics + Connection Monitor (optional)
+│   ├── dashboard.tf      Azure Monitor workbook over the above (with enable_observability)
 │   ├── cloudinit/        MTU 1400 clamp, probe + collector on the Azure VM
 │   └── probe/            prober.py · collector.py
 ├── scripts/              00-prereqs · gcp-login · 00-configure · 01-discover · 02-verify
@@ -393,6 +394,7 @@ missing, sets the ADC quota project, and enables `compute.googleapis.com` and
 | Azure Container Instances `ci-mcilab-probe` — 0.5 vCPU / 0.5 GB, **always-on** | ~16 |
 | GCP `e2-micro` + 10 GB `pd-standard` + ephemeral external IP | small — check GCP pricing |
 | Azure MCI circuit + egress | **0** during preview (per `00-configure`) |
+| Azure Monitor workbook (interconnect dashboard) | **0** |
 | **GCP Partner Cross-Cloud Interconnect transport** (`create` mode) | **billed by Google — not quantified here** |
 
 > [!WARNING]
@@ -535,6 +537,43 @@ RTT both directions, TTL 62**, and the 1400-byte DF ping (`ping -M do -s 1372`) 
 > supernet. The supernet exists only so the GCP firewall rule can allow the whole Azure
 > range in one rule.
 
+`02-verify` checks the power state of both VMs before pinging. If either is stopped
+(the Azure VM has a nightly auto-shutdown), it fails with the `az vm start` /
+`gcloud compute instances start` command to run instead of timing out on SSH.
+
+### Interconnect dashboard
+
+`terraform/dashboard.tf` deploys an Azure Monitor workbook, **`mcilab - Azure <-> GCP
+interconnect`**, whenever `enable_observability = true`. Open it with:
+
+```powershell
+terraform -chdir=terraform output -raw dashboard_url
+```
+
+It shows, on one page with a time-range picker:
+
+| Section | Source | What to look for |
+|---|---|---|
+| **Data plane** | Connection Monitor (`NWConnectionMonitorTestResult` / `PathResult`) | Status per test, avg/p95 RTT, failed-check %, ICMP jitter, latest traceroute path |
+| **Control plane** | ER gateway platform metrics | Routes learned from / advertised to each BGP peer, route churn, bits/s, CPU, active flows |
+| **Interconnect** | ExpressRoute circuit + connection metrics | Multicloud bits in/out on the circuit, **QoS drops** (non-zero = traffic hit the circuit bandwidth), connection bits in/out. The connection panel appears only when `create_interconnect = true` |
+| **Traffic** | Traffic Analytics (`NTANetAnalytics`) | Bytes and top flows to/from the GCP VPC (`gcp_vpc_cidr`). Only included when `enable_flow_logs` and `enable_traffic_analytics` are both on |
+
+Reading it:
+
+- **Empty data-plane charts almost always mean the Azure VM is deallocated.** Connection
+  Monitor probes *from* that VM, so the nightly auto-shutdown stops the samples. The
+  gateway metrics keep reporting regardless.
+- **Routes learned from peer dropping to zero** is the control-plane signature of a broken
+  interconnect, and it explains a data-plane failure before anyone opens a shell.
+- **Several distinct traceroute paths is normal.** The gateway runs multiple instances and
+  traceroute lands on different ones. Watch for a *new* next hop, not the count.
+
+Workbooks are free and every panel reads data the lab already collects, so the dashboard
+adds no cost. It is Azure-only: the GCP side of the transport reports to Cloud Monitoring,
+which a workbook cannot read. The hub-vantage latency lives on the
+[probe dashboard](#latency-probe).
+
 ### Dumping every routing table
 
 `02-verify` answers *"is the path up?"*. When you need to see **what each device
@@ -556,7 +595,7 @@ Compare your run against it: a healthy lab should match it almost line for line.
 <summary>The two lines that prove the interconnect is carrying traffic</summary>
 
 ```text
-=== Azure 1/4  ExpressRoute gateway - LEARNED routes (inbound) ===
+=== Azure 1/5  ExpressRoute gateway - LEARNED routes (inbound) ===
 
 network       origin  asPath      sourcePeer  nextHop    weight
 -------       ------  ------      ----------  -------    ------
@@ -580,7 +619,8 @@ GCP side are the two facts that distinguish a working interconnect from a merely
 | Azure 1 | ER gateway **learned** routes | what Azure received from GCP |
 | Azure 2 | BGP peer status | are the four sessions up, and how many routes each |
 | Azure 3 | ER gateway **advertised** routes, per peer | what Azure sent to GCP |
-| Azure 4 | Effective routes on the VM NIC | what the Azure data plane actually uses |
+| Azure 4 | Effective routes on the VM NIC | what the Azure data plane actually uses (says so if the VM is deallocated) |
+| Azure 5 | Circuit route table at the Microsoft edges | what the edges between the clouds hold — the portal's circuit **Routes** blade, sampled six times and merged ([how](docs/control-plane.md#circuit-route-table--the-microsoft-edges)) |
 | GCP 1 | Transport | state, bandwidth, remote profile, advertised routes, peering network |
 | GCP 2 | VPC peering | state and the `importCustomRoutes` / `exportCustomRoutes` flags |
 | GCP 3 | Routes over the peering | `INCOMING` (Azure prefixes) and `OUTGOING` (GCP subnet) |
@@ -814,7 +854,7 @@ sides again.
 > in 6m30s. Watch the pairing with:
 >
 > ```powershell
-> az network express-route show -n erc-mcilab-gcp -g rg-mcilab-azure `
+> az network express-route show -n erc-mcilab-gcp -g rg-mcilab-gcp `
 >   --subscription <subscription-id> --query serviceProviderProvisioningState -o tsv
 > gcloud network-connectivity transports describe tr-mcilab-azure --region us-east4 --format="value(state)"
 > ```
@@ -854,7 +894,8 @@ sides again.
 > `azure_mci_api_version` must stay at **`2025-09-01` or later**. On `2025-05-01` and
 > earlier the circuit's `activationKey` property is *not returned at all* — not empty, not
 > an error, simply absent. GCP would be handed a null key and the pairing would fail with
-> nothing obvious to point at.
+> nothing obvious to point at. The default is `2026-05-01`, verified against the
+> live lab to return the key and the circuit `routeTable`, with no Terraform diff.
 
 </details>
 
@@ -878,7 +919,7 @@ discovers every one of them and writes them to `terraform.tfvars`, which is giti
 | Variable | Default | What it does |
 |---|---|---|
 | `enable_latency_probe` | `true` | The two-vantage [latency probe](#latency-probe): ACI in the hub plus collector/dashboard on the VM. Always-on cost. |
-| `enable_observability` | `true` | Log Analytics workspace `law-mcilab` + Connection Monitor `cm-mcilab-azure-to-gcp` probing the cross-cloud path continuously. |
+| `enable_observability` | `true` | Log Analytics workspace `law-mcilab` + Connection Monitor `cm-mcilab-azure-to-gcp` probing the cross-cloud path continuously, plus the [interconnect dashboard](#interconnect-dashboard) workbook. |
 | `enable_flow_logs` | `false` | VNet flow logs on the spoke → storage. **Off by default**: flow logs authenticate with the storage *account key*, which many subscriptions deny by policy (`KeyBasedAuthenticationNotPermitted`). |
 | `create_interconnect` | `true` | Set `false` for **demo mode**: build both landing zones and the gateway but leave the clouds **unjoined** (no ER connection, no VPC peering), then flip to `true` and re-apply to complete the link live. |
 | `azure_auto_shutdown_time` | `"2000"` | Nightly auto-shutdown for the Azure VM (Central Standard Time). `null` disables. |
@@ -896,12 +937,18 @@ Every resource name derives from **`var.prefix`** (default `mcilab`, which must 
 
 | | Name | | Name |
 |---|---|---|---|
-| Resource group | `rg-mcilab-azure` | ER gateway | `ergw-mcilab` |
+| Resource group | `rg-mcilab-gcp` | ER gateway | `ergw-mcilab` |
 | Azure VM | `vm-mcilab-azure` | ER connection | `conn-mcilab-to-gcp` |
 | Hub / spoke VNet | `vnet-mcilab-hub` / `-spoke` | MCI circuit (`create`) | `erc-mcilab-gcp` |
 | GCP VM | `vm-mcilab-gcp` | GCP transport (`create`) | `tr-mcilab-azure` |
 | GCP VPC / subnet | `vpc-mcilab` / `snet-mcilab-vm` | VPC peering | `peer-mcilab-transport` |
 | Probe container group | `ci-mcilab-probe` | GCP firewall | `fw-mcilab-ssh` / `fw-mcilab-from-azure` |
+
+The resource group is `rg-<prefix>-gcp` — named for the cloud it connects to, so it
+cannot collide with another `mcilab` lab (for example the Azure↔AWS one) in the same
+subscription. Override it with `azure_resource_group_name`. Labs built before this
+default used `rg-mcilab-azure`; pin that value in `terraform.tfvars` to keep such a lab,
+because changing the name replaces the group and everything in it.
 
 **The scripts hardcode none of these** — they read the
 [`resource_names`](terraform/outputs.tf) output instead (falling back to prefix-derived

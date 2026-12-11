@@ -129,9 +129,18 @@ try {
 }
 catch {
     Write-Note "collector unreachable at $baseUrl : $($_.Exception.Message)" 'Yellow'
-    Write-Note 'If this times out, the NSG may not permit your current public IP.' 'Yellow'
-    Write-Note 'Re-run 00-configure (or set probe_dashboard_allowed_cidrs) and re-apply.' 'Yellow'
-    if (-not $Json) { return }
+    # The collector runs on the Azure VM, which has a nightly auto-shutdown.
+    $vmState = az vm get-instance-view --name $names.azure_vm --resource-group $names.resource_group `
+        --subscription $AzureSubscription --query "instanceView.statuses[?starts_with(code,'PowerState/')].displayStatus | [0]" -o tsv 2>$null
+    if ($vmState -and $vmState -ne 'VM running') {
+        Write-Note "The collector runs on $($names.azure_vm), which is '$vmState' (auto-shutdown?). Start it with:" 'Yellow'
+        Write-Note "az vm start -g $($names.resource_group) -n $($names.azure_vm) --subscription $AzureSubscription" 'Yellow'
+    }
+    else {
+        Write-Note 'If this times out, the NSG may not permit your current public IP.' 'Yellow'
+        Write-Note 'Re-run 00-configure (or set probe_dashboard_allowed_cidrs) and re-apply.' 'Yellow'
+    }
+    if (-not $Json) { exit 1 }
 }
 
 ##############################################################################

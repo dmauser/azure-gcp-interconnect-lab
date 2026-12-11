@@ -179,13 +179,40 @@ if (-not $SkipDataPlane) {
 
     $sshOpts = @('-i', $keyPath, '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null', '-o', 'ConnectTimeout=15')
 
+    # The Azure VM has a nightly auto-shutdown and also hosts the latency
+    # collector. A deallocated VM otherwise surfaces as an SSH timeout that
+    # looks exactly like an NSG, firewall or routing fault.
+    $azVmState = az vm get-instance-view --name $names.azure_vm --resource-group $rgName `
+        --subscription $AzureSubscription --query "instanceView.statuses[?starts_with(code,'PowerState/')].displayStatus | [0]" -o tsv 2>$null
+    $gcpVmState = gcloud compute instances describe $names.gcp_vm --zone $names.gcp_zone `
+        --project $GcpProject --format='value(status)' 2>$null
+    $vmsUp = $true
+    if ($azVmState -ne 'VM running') {
+        Write-Host "  [FAIL] Azure VM $($names.azure_vm) is '$azVmState' (auto-shutdown?). Start it with:" -ForegroundColor Red
+        Write-Host "         az vm start -g $rgName -n $($names.azure_vm) --subscription $AzureSubscription" -ForegroundColor Red
+        $failures += "Azure VM is not running ($azVmState)"
+        $vmsUp = $false
+    }
+    if ($gcpVmState -ne 'RUNNING') {
+        Write-Host "  [FAIL] GCP VM $($names.gcp_vm) is '$gcpVmState'. Start it with:" -ForegroundColor Red
+        Write-Host "         gcloud compute instances start $($names.gcp_vm) --zone $($names.gcp_zone) --project $GcpProject" -ForegroundColor Red
+        $failures += "GCP VM is not running ($gcpVmState)"
+        $vmsUp = $false
+    }
+    if (-not $vmsUp) { Write-Host '  skipping the VM-to-VM pings until both VMs are running.' -ForegroundColor Yellow }
+}
+
+if (-not $SkipDataPlane -and $vmsUp) {
+    # Each remote command exits with the PING result, not the trailing probe:
+    # the shell's exit code is its last command, and a traceroute or MTU probe
+    # that "succeeds" would otherwise mask a 100% packet-loss ping.
     Write-Host "`n  Azure ($azPrivate) -> GCP ($gcpPrivate)" -ForegroundColor Yellow
-    $out = & ssh @sshOpts "azureuser@$azPublic" "ping -c 4 -W 3 $gcpPrivate; echo '--- MTU probe (1400) ---'; ping -M do -s 1372 -c 2 -W 3 $gcpPrivate" 2>&1
+    $out = & ssh @sshOpts "azureuser@$azPublic" "ping -c 4 -W 3 $gcpPrivate; rc=`$?; echo '--- MTU probe (1400) ---'; ping -M do -s 1372 -c 2 -W 3 $gcpPrivate || rc=1; exit `$rc" 2>&1
     $out | Write-Host
     if ($LASTEXITCODE -ne 0) { $failures += 'Azure -> GCP ping failed' }
 
     Write-Host "`n  GCP ($gcpPrivate) -> Azure ($azPrivate)" -ForegroundColor Yellow
-    $out = & ssh @sshOpts "$gcpUser@$gcpPublic" "ping -c 4 -W 3 $azPrivate; echo '--- traceroute ---'; traceroute -n -w 2 -m 8 $azPrivate" 2>&1
+    $out = & ssh @sshOpts "$gcpUser@$gcpPublic" "ping -c 4 -W 3 $azPrivate; rc=`$?; echo '--- traceroute ---'; traceroute -n -w 2 -m 8 $azPrivate; exit `$rc" 2>&1
     $out | Write-Host
     if ($LASTEXITCODE -ne 0) { $failures += 'GCP -> Azure ping failed' }
 }
@@ -219,6 +246,9 @@ if ($names.probe_enabled) {
     }
     catch {
         Write-Host "  [warn] collector unreachable at $probeUrl : $($_.Exception.Message)" -ForegroundColor Yellow
+        if ($azVmState -and $azVmState -ne 'VM running') {
+            Write-Host '         The collector runs on the Azure VM, which is not running - start it first.' -ForegroundColor Yellow
+        }
     }
 }
 

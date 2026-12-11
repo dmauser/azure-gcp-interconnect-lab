@@ -8,6 +8,12 @@ variable "prefix" {
   default     = "mcilab"
 }
 
+variable "azure_resource_group_name" {
+  description = "Azure resource group for the lab. Null derives rg-<prefix>-gcp (rg-mcilab-gcp), named for the cloud it connects to so it cannot collide with other mcilab labs (e.g. the Azure<->AWS one, which uses rg-<prefix>-aws or, on older builds, rg-<prefix>-azure) in the same subscription. Labs built before this variable existed used rg-<prefix>-azure: pin that here to keep them from being replaced."
+  type        = string
+  default     = null
+}
+
 variable "tags" {
   description = "Extra tags merged into the default tag set on both clouds."
   type        = map(string)
@@ -20,7 +26,7 @@ variable "tags" {
 
 variable "interconnect_mode" {
   description = <<-EOT
-    Where the provider-managed interconnect itself comes from. This is a
+    Where the multicloud-managed interconnect itself comes from. This is a
     DIFFERENT layer from create_interconnect, and the distinction matters:
 
       interconnect_mode   - who owns the CIRCUIT PAIR (Azure MCI circuit +
@@ -379,10 +385,11 @@ variable "azure_mci_api_version" {
     the token that pairs Azure with GCP -- is simply ABSENT from the response on
     2025-05-01 and earlier. It is not empty, it is not an error: the field is not
     returned at all, so the GCP side would be handed a null and the pairing would
-    fail with no obvious cause. 2025-09-01 is the earliest version that returns it.
+    fail with no obvious cause. 2025-09-01 is the earliest version that returns it;
+    2026-05-01 (the default) was verified to return it and the circuit routeTable.
   EOT
   type        = string
-  default     = "2025-09-01"
+  default     = "2026-05-01"
 }
 
 ##############################################################################

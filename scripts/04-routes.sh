@@ -14,11 +14,12 @@ set -euo pipefail
 #          2. BGP peer status (the sessions carrying them)
 #          3. Advertised routes per peer (what Azure sent)
 #          4. Effective routes on the VM NIC (what the data plane uses)
-#   GCP    5. Partner Cross-Cloud Interconnect transport
-#          6. VPC peering to the transport and its custom-route settings
-#          7. Routes imported/exported over that peering
-#          8. VPC routing table (what the subnet uses)
-#   Guest  9. Kernel routing table on both VMs (--include-guest)
+#          5. ExpressRoute circuit route table (what the Microsoft edges hold)
+#   GCP    6. Partner Cross-Cloud Interconnect transport
+#          7. VPC peering to the transport and its custom-route settings
+#          8. Routes imported/exported over that peering
+#          9. VPC routing table (what the subnet uses)
+#   Guest 10. Kernel routing table on both VMs (--include-guest)
 #
 # Every section is independent. One failing section prints a warning and the
 # rest still run, because a half-broken path is exactly when you need this.
@@ -280,6 +281,7 @@ nic_name="nic-$prefix-vm"
 gcp_vpc=$(Tf-Value '.resource_names.value.gcp_vpc')
 gcp_peering=$(Tf-Value '.resource_names.value.gcp_peering')
 gcp_transport=$(Tf-Value '.resource_names.value.gcp_transport')
+circuit_id=$(Tf-Value '.express_route_circuit_id.value')
 
 # Collected for --json. Each key is filled in by its section, or left null if
 # that section could not be read.
@@ -287,6 +289,7 @@ learned_routes_json='null'
 bgp_peers_json='null'
 advertised_routes_json='{}'
 nic_effective_json='null'
+circuit_routes_json='null'
 gcp_transport_json='null'
 gcp_peering_json='null'
 gcp_peering_routes_json='{}'
@@ -309,7 +312,7 @@ if [[ "$JSON_OUTPUT" != true ]]; then
 fi
 
 ##############################################################################
-Write-Section 'Azure 1/4  ExpressRoute gateway - LEARNED routes (inbound)'
+Write-Section 'Azure 1/5  ExpressRoute gateway - LEARNED routes (inbound)'
 ##############################################################################
 if Run-Command learned_raw az network vnet-gateway list-learned-routes \
     --name "$gw_name" --resource-group "$rg_name" \
@@ -322,7 +325,7 @@ else
 fi
 
 ##############################################################################
-Write-Section 'Azure 2/4  BGP peer status'
+Write-Section 'Azure 2/5  BGP peer status'
 ##############################################################################
 if Run-Command peers_raw az network vnet-gateway list-bgp-peer-status \
     --name "$gw_name" --resource-group "$rg_name" \
@@ -335,7 +338,7 @@ else
 fi
 
 ##############################################################################
-Write-Section 'Azure 3/4  ExpressRoute gateway - ADVERTISED routes (outbound)'
+Write-Section 'Azure 3/5  ExpressRoute gateway - ADVERTISED routes (outbound)'
 ##############################################################################
 # The direction 02-verify never checks. If GCP cannot reach the Azure spoke, the
 # cause is almost always that the spoke prefix is missing here, which means
@@ -365,7 +368,7 @@ for peer in "${remote_peers[@]}"; do
 done
 
 ##############################################################################
-Write-Section 'Azure 4/4  Effective routes on the VM NIC (data plane)'
+Write-Section 'Azure 4/5  Effective routes on the VM NIC (data plane)'
 ##############################################################################
 # Learned routes are the gateway's view. This is what the VM's traffic actually
 # follows, after peering, NSGs and system routes are applied.
@@ -383,7 +386,69 @@ if Run-Command eff_raw az network nic show-effective-route-table \
     Show-Table "$eff_rows" source state addressPrefix nextHopType nextHopIp
     Write-Note 'nextHopType VirtualNetworkGateway on the GCP prefix is the one that matters.'
 else
-    Write-Note "could not read effective routes for ${nic_name}: command failed (exit $?)" 'Yellow'
+    # Run-Command drops stderr, so re-run once to see why it failed.
+    eff_err=$(az network nic show-effective-route-table \
+        --name "$nic_name" --resource-group "$rg_name" \
+        --subscription "$AZURE_SUBSCRIPTION" -o json 2>&1 >/dev/null || true)
+    if [[ "$eff_err" == *NicMustBeAttachedToRunningVm* ]]; then
+        Write-Note 'could not read effective routes: the Azure VM is not running (auto-shutdown?). Start it with az vm start, then re-run.' 'Yellow'
+    else
+        Write-Note "could not read effective routes for ${nic_name}: $(printf '%s' "${eff_err//$'\r'/}" | head -n 1)" 'Yellow'
+    fi
+fi
+
+##############################################################################
+Write-Section 'Azure 5/5  ExpressRoute circuit route table (Microsoft edges)'
+##############################################################################
+# The portal's circuit "Routes" blade. A MultiCloud circuit has no
+# AzurePrivatePeering, so `az network express-route list-route-tables` fails
+# with ExpressRouteBgpPeeringNotFound. The blade instead calls the
+# circuit-level POST .../routeTable action (async, 202 + Location). Each call
+# answers from ONE Microsoft edge picked by the platform - the request body is
+# ignored - so sample a few times and merge the unique rows.
+Get-Circuit-Routes() {
+    local token uri resp status loc body samples='[]' i deadline
+    [[ -n "$circuit_id" ]] || { echo 'Terraform output express_route_circuit_id is empty.'; return 1; }
+    command -v curl >/dev/null 2>&1 || { echo 'curl is not installed.'; return 1; }
+    token=$(az account get-access-token --subscription "$AZURE_SUBSCRIPTION" \
+        --query accessToken -o tsv 2>/dev/null | tr -d '\r') || true
+    [[ -n "$token" ]] || { echo 'could not get an ARM access token.'; return 1; }
+    uri="https://management.azure.com${circuit_id}/routeTable?api-version=2026-05-01"
+    for i in 1 2 3 4 5 6; do
+        # -D - puts the response headers on stdout; the status code follows them.
+        resp=$(curl -sS -o /dev/null -D - -w '\n%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+            -d '{}' "$uri") || { echo 'routeTable POST failed.'; return 1; }
+        resp=${resp//$'\r'/}
+        status=${resp##*$'\n'}
+        if [[ "$status" != 202 ]]; then
+            echo "routeTable returned HTTP $status"; return 1
+        fi
+        loc=$(awk 'tolower($1) == "location:" {print $2}' <<<"$resp")
+        [[ -n "$loc" ]] || { echo 'routeTable returned no Location header.'; return 1; }
+        deadline=$((SECONDS + 60))
+        while :; do
+            sleep 2
+            body=$(curl -sS -w '\n%{http_code}' -H "Authorization: Bearer $token" "$loc") || body=$'\n000'
+            status=${body##*$'\n'}
+            body=${body%$'\n'*}
+            [[ "$status" == 202 && $SECONDS -lt $deadline ]] || break
+        done
+        if [[ "$status" != 200 ]]; then
+            echo "routeTable result returned HTTP $status"; return 1
+        fi
+        samples=$(jq -c --argjson s "$samples" '$s + [.value[]? | {network, nextHop}]' <<<"$body")
+    done
+    jq -c 'unique_by([.network, .nextHop]) | sort_by(.network, .nextHop)' <<<"$samples"
+}
+
+if circuit_out=$(Get-Circuit-Routes); then
+    circuit_routes_json=$circuit_out
+    Show-Table "$circuit_routes_json" network nextHop
+    Write-Note 'Merged from 6 samples, one Microsoft edge each. GCP prefixes point across the interconnect links,'
+    Write-Note 'Azure prefixes at the ER gateway instances in GatewaySubnet. A link missing from one run can just be sampling.'
+else
+    Write-Note "could not read the circuit route table: $circuit_out" 'Yellow'
 fi
 
 ##############################################################################
@@ -506,6 +571,7 @@ if [[ "$JSON_OUTPUT" == true ]]; then
         --argjson bgpPeers "$bgp_peers_json" \
         --argjson advertisedRoutes "$advertised_routes_json" \
         --argjson nicEffective "$nic_effective_json" \
+        --argjson circuitRoutes "$circuit_routes_json" \
         --argjson gcpTransport "$gcp_transport_json" \
         --argjson gcpPeering "$gcp_peering_json" \
         --argjson gcpPeeringRoutes "$gcp_peering_routes_json" \
@@ -516,6 +582,7 @@ if [[ "$JSON_OUTPUT" == true ]]; then
             bgpPeers: $bgpPeers,
             advertisedRoutes: $advertisedRoutes,
             nicEffective: $nicEffective,
+            circuitRoutes: $circuitRoutes,
             gcpTransport: $gcpTransport,
             gcpPeering: $gcpPeering,
             gcpPeeringRoutes: $gcpPeeringRoutes,

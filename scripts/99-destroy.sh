@@ -122,7 +122,8 @@ if [[ -n "$tf_json" ]] && jq -e '.resource_names.value != null' >/dev/null 2>&1 
 else
     Write-Color "$C_YELLOW" 'No Terraform outputs found - falling back to prefix-based names.'
     prefix=$(Read-Host 'Resource name prefix (e.g. mcilab)')
-    rg="rg-$prefix-azure"
+    rg=$(Read-Host "Azure resource group (default rg-$prefix-gcp)")
+    rg=${rg:-rg-$prefix-gcp}
     gcp_vpc="vpc-$prefix"
     transport_name="tr-$prefix-azure"
     probe_group="ci-$prefix-probe"

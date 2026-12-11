@@ -25,7 +25,9 @@
 ##############################################################################
 
 resource "azurerm_resource_group" "lab" {
-  name     = "rg-${var.prefix}-azure"
+  # Changing the name replaces the group and everything in it, ER gateway
+  # included (~25 min rebuild).
+  name     = coalesce(var.azure_resource_group_name, "rg-${var.prefix}-gcp")
   location = var.azure_location
   tags     = local.tags
 }

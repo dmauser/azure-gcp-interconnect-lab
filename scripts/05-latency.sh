@@ -186,8 +186,19 @@ if HEALTH=$(curl -fsS --max-time 20 "$BASE_URL/healthz" 2>/dev/null); then
     Write-Note "samples held : $(jq -r '.samples' <<<"$HEALTH")"
 else
     Write-Note "collector unreachable at $BASE_URL" Yellow
-    Write-Note 'If this times out, the NSG may not permit your current public IP.' Yellow
-    Write-Note 'Re-run 00-configure (or set probe_dashboard_allowed_cidrs) and re-apply.' Yellow
+    # The collector runs on the Azure VM, which has a nightly auto-shutdown.
+    VM=$(jq -r '.resource_names.value.azure_vm // empty' <<<"$TF_JSON" | tr -d '\r')
+    VM_STATE=$(az vm get-instance-view --name "$VM" --resource-group "$RG" \
+        --subscription "$AZURE_SUBSCRIPTION" \
+        --query "instanceView.statuses[?starts_with(code,'PowerState/')].displayStatus | [0]" \
+        -o tsv 2>/dev/null | tr -d '\r') || VM_STATE=''
+    if [[ -n "$VM_STATE" && "$VM_STATE" != 'VM running' ]]; then
+        Write-Note "The collector runs on $VM, which is '$VM_STATE' (auto-shutdown?). Start it with:" Yellow
+        Write-Note "az vm start -g $RG -n $VM --subscription $AZURE_SUBSCRIPTION" Yellow
+    else
+        Write-Note 'If this times out, the NSG may not permit your current public IP.' Yellow
+        Write-Note 'Re-run 00-configure (or set probe_dashboard_allowed_cidrs) and re-apply.' Yellow
+    fi
     if [[ "$JSON_OUTPUT" != true ]]; then exit 1; fi
 fi
 

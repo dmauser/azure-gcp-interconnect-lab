@@ -43,7 +43,7 @@ gcp_transport_peering_network = "projects/REPLACE-ME/global/networks/REPLACE-ME"
 # gcp_remote_transport_profile  = "azure-eastus"   # GCP side, us-east4
 # interconnect_bandwidth_mbps   = 1000             # 1 Gbps is the only preview option
 # azure_partner_account_id      = null             # defaults to gcp_project_id
-# azure_mci_api_version         = "2025-09-01"     # earlier versions omit activationKey
+# azure_mci_api_version         = "2026-05-01"     # >= 2025-09-01; earlier omit activationKey
 
 ##############################################################################
 # REQUIRED - placement
@@ -55,6 +55,10 @@ gcp_transport_peering_network = "projects/REPLACE-ME/global/networks/REPLACE-ME"
 
 azure_hub_location = "eastus"
 azure_location     = "eastus2"
+
+# Azure resource group. Unset derives rg-<prefix>-gcp. A lab built before that
+# default used rg-<prefix>-azure - pin it here or the next plan replaces it.
+# azure_resource_group_name = "rg-mcilab-gcp"
 
 # GCP region must be local to the interconnect: azure-eastus lives in us-east4.
 gcp_region = "us-east4"

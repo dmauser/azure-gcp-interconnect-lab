@@ -175,7 +175,7 @@ it. Several details had to be right for that to work (all codified in
 |---|---|
 | `properties.partnerAccountId` | **Required** on the circuit create, at the `properties` level — not inside `serviceProviderProperties`. Omit it and the PUT fails with `MultiCloudCircuitActivationKeyOrPartnerAccountIdMissing`. The lab defaults it to `gcp_project_id` (overridable via `azure_partner_account_id`); the live run paired successfully with that default. |
 | `partnerAccountId` vs `activationKey` | Mutually exclusive: `partnerAccountId` = Azure-first (this lab); `activationKey` = GCP-first, where the transport's `generated_activation_key` would be redeemed by Azure. |
-| `azure_mci_api_version = "2025-09-01"` | `activationKey` is simply **absent** from the response on 2025-05-01 and earlier — not empty, not an error. GCP would be handed a null and the pairing would fail with no obvious cause. |
+| `azure_mci_api_version` ≥ `2025-09-01` (default `2026-05-01`) | `activationKey` is simply **absent** from the response on 2025-05-01 and earlier — not empty, not an error. GCP would be handed a null and the pairing would fail with no obvious cause. |
 | `serviceProviderName = "GCP"` | The provider entry as listed by `az network express-route list-service-providers`. Its peering locations are `germanywc`, `useast`, `useast2euap` and `uswest`; East US is `useast`. |
 | azapi, not azurerm | azurerm's `sku.tier` validator accepts only Basic/Local/Premium/Standard and rejects `MultiCloud` before any API call. `schema_validation_enabled = false` is also needed, because the MultiCloud tier is absent from azapi's embedded schema. |
 | Circuit tags `MultiCloudCircuit` / `MultiCloudProvider` / `MultiCloudRegion` | Not decoration — the portal uses them to show the circuit under Multicloud Interconnect rather than as a plain ExpressRoute circuit. |
@@ -232,6 +232,7 @@ lab is the same. They are codified in this repo; the full stories are in the
 | MTU probe | `ping -M do -s 1372` (1400 total) must pass. The `next_steps` output notes that `-s 1373` must fail. |
 | Gateway timing | ~25 min to create. Timeouts are set generously; expect to wait. |
 | Existing-mode limits | `01-discover` checks the circuit is `Provisioned`, has **zero** gateway connections (preview allows exactly one) and that the transport is `ACTIVE`. |
+| Coexisting with the AWS lab | The sibling `azure-aws-interconnect-lab` also uses prefix `mcilab` and owns `rg-mcilab-azure`. This lab's resource group defaults to `rg-<prefix>-gcp` (override: `azure_resource_group_name`), so both labs can run in one subscription. Every other Azure name only has to be unique within its resource group. |
 | Live script coverage | All `.ps1` scripts and their bash twins (`02-verify`, `04-routes`, `05-latency`) passed against the live lab, the bash ones under Git Bash on Windows. |
 
 ## What the live run measured

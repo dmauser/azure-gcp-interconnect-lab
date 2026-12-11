@@ -245,6 +245,11 @@ gw_name=$(Tf-Value '.resource_names.value.er_gateway')
 gcp_transport=$(Tf-Value '.resource_names.value.gcp_transport')
 gcp_vpc=$(Tf-Value '.resource_names.value.gcp_vpc')
 gcp_peering=$(Tf-Value '.resource_names.value.gcp_peering')
+azure_vm=$(Tf-Value '.resource_names.value.azure_vm')
+gcp_vm=$(Tf-Value '.resource_names.value.gcp_vm')
+gcp_zone=$(Tf-Value '.resource_names.value.gcp_zone')
+az_vm_state=''
+vms_up=true
 
 if [[ "$interconnect_built" != 'true' ]]; then
     printf '\n'
@@ -386,10 +391,40 @@ if [[ "$SKIP_DATA_PLANE" != true ]]; then
 
     ssh_opts=(-i "$key_path" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15)
 
+    # The Azure VM has a nightly auto-shutdown and also hosts the latency
+    # collector. A deallocated VM otherwise surfaces as an SSH timeout that
+    # looks exactly like an NSG, firewall or routing fault.
+    az_vm_state=$(az vm get-instance-view --name "$azure_vm" --resource-group "$rg_name" \
+        --subscription "$AZURE_SUBSCRIPTION" \
+        --query "instanceView.statuses[?starts_with(code,'PowerState/')].displayStatus | [0]" \
+        -o tsv 2>/dev/null | tr -d '\r') || az_vm_state=''
+    gcp_vm_state=$(gcloud compute instances describe "$gcp_vm" --zone "$gcp_zone" \
+        --project "$GCP_PROJECT" --format='value(status)' 2>/dev/null | tr -d '\r') || gcp_vm_state=''
+    if [[ "$az_vm_state" != 'VM running' ]]; then
+        Write-Bad "Azure VM $azure_vm is '$az_vm_state' (auto-shutdown?). Start it with:"
+        Write-Color "$C_RED" "         az vm start -g $rg_name -n $azure_vm --subscription $AZURE_SUBSCRIPTION"
+        Add-Failure "Azure VM is not running ($az_vm_state)"
+        vms_up=false
+    fi
+    if [[ "$gcp_vm_state" != 'RUNNING' ]]; then
+        Write-Bad "GCP VM $gcp_vm is '$gcp_vm_state'. Start it with:"
+        Write-Color "$C_RED" "         gcloud compute instances start $gcp_vm --zone $gcp_zone --project $GCP_PROJECT"
+        Add-Failure "GCP VM is not running ($gcp_vm_state)"
+        vms_up=false
+    fi
+    if [[ "$vms_up" != true ]]; then
+        Write-Color "$C_YELLOW" '  skipping the VM-to-VM pings until both VMs are running.'
+    fi
+fi
+
+if [[ "$SKIP_DATA_PLANE" != true && "$vms_up" == true ]]; then
+    # Each remote command exits with the PING result, not the trailing probe:
+    # the shell's exit code is its last command, and a traceroute or MTU probe
+    # that "succeeds" would otherwise mask a 100% packet-loss ping.
     printf '\n'
     Write-Color "$C_YELLOW" "  Azure ($az_private) -> GCP ($gcp_private)"
     set +e
-    ssh_out=$(ssh "${ssh_opts[@]}" "azureuser@$az_public" "ping -c 4 -W 3 $gcp_private; echo '--- MTU probe (1400) ---'; ping -M do -s 1372 -c 2 -W 3 $gcp_private" 2>&1)
+    ssh_out=$(ssh "${ssh_opts[@]}" "azureuser@$az_public" "ping -c 4 -W 3 $gcp_private; rc=\$?; echo '--- MTU probe (1400) ---'; ping -M do -s 1372 -c 2 -W 3 $gcp_private || rc=1; exit \$rc" 2>&1)
     ssh_exit=$?
     set -e
     printf '%s\n' "$ssh_out"
@@ -400,7 +435,7 @@ if [[ "$SKIP_DATA_PLANE" != true ]]; then
     printf '\n'
     Write-Color "$C_YELLOW" "  GCP ($gcp_private) -> Azure ($az_private)"
     set +e
-    ssh_out=$(ssh "${ssh_opts[@]}" "$gcp_user@$gcp_public" "ping -c 4 -W 3 $az_private; echo '--- traceroute ---'; traceroute -n -w 2 -m 8 $az_private" 2>&1)
+    ssh_out=$(ssh "${ssh_opts[@]}" "$gcp_user@$gcp_public" "ping -c 4 -W 3 $az_private; rc=\$?; echo '--- traceroute ---'; traceroute -n -w 2 -m 8 $az_private; exit \$rc" 2>&1)
     ssh_exit=$?
     set -e
     printf '%s\n' "$ssh_out"
@@ -446,6 +481,9 @@ if [[ "$probe_enabled" == 'true' ]]; then
         fi
     else
         Write-Warn "collector unreachable at $probe_url : $(No-Cr "$(sed -n '1p' <<<"$probe_summary")")"
+        if [[ -n "$az_vm_state" && "$az_vm_state" != 'VM running' ]]; then
+            Write-Color "$C_YELLOW" '         The collector runs on the Azure VM, which is not running - start it first.'
+        fi
     fi
 fi
 

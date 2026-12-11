@@ -108,6 +108,11 @@ output "probe_dashboard_url" {
   value       = var.enable_latency_probe ? "http://${azurerm_public_ip.vm.ip_address}:${var.probe_dashboard_port}/" : null
 }
 
+output "dashboard_url" {
+  description = "Azure portal link to the interconnect workbook (Connection Monitor, ER gateway BGP metrics, Traffic Analytics)."
+  value       = var.enable_observability ? "https://portal.azure.com/#resource${azurerm_application_insights_workbook.interconnect[0].id}/workbook" : null
+}
+
 output "probe_vantage_points" {
   description = "Where each prober runs, and therefore what its numbers mean."
   value = var.enable_latency_probe ? {

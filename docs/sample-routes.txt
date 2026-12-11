@@ -1,9 +1,9 @@
 
 Routing dump  2026-12-10 12:44:34
-  gateway : ergw-mcilab (rg-mcilab-azure)
+  gateway : ergw-mcilab (rg-mcilab-gcp)
   gcp     : project <gcp-project-id>, VPC vpc-mcilab
 
-=== Azure 1/4  ExpressRoute gateway - LEARNED routes (inbound) ===
+=== Azure 1/5  ExpressRoute gateway - LEARNED routes (inbound) ===
 
 network       origin  asPath      sourcePeer  nextHop    weight
 -------       ------  ------      ----------  -------    ------
@@ -17,7 +17,7 @@ network       origin  asPath      sourcePeer  nextHop    weight
 
   origin Network = local VNet prefix; origin EBgp = learned across the interconnect.
 
-=== Azure 2/4  BGP peer status ===
+=== Azure 2/5  BGP peer status ===
 
 neighbor     asn state     connectedDuration routesReceived messagesSent messagesReceived
 --------     --- -----     ----------------- -------------- ------------ ----------------
@@ -29,7 +29,7 @@ neighbor     asn state     connectedDuration routesReceived messagesSent message
 
   A short connectedDuration means the session recently re-established.
 
-=== Azure 3/4  ExpressRoute gateway - ADVERTISED routes (outbound) ===
+=== Azure 3/5  ExpressRoute gateway - ADVERTISED routes (outbound) ===
   peer 10.100.0.4
 
 network       origin asPath nextHop
@@ -63,7 +63,7 @@ network       origin asPath nextHop
 
 
 
-=== Azure 4/4  Effective routes on the VM NIC (data plane) ===
+=== Azure 4/5  Effective routes on the VM NIC (data plane) ===
 
 source                state  addressPrefix     nextHopType           nextHopIp
 ------                -----  -------------     -----------           ---------
@@ -78,6 +78,23 @@ Default               Active 10.100.0.0/24     VNetGlobalPeering
 
 
   nextHopType VirtualNetworkGateway on the GCP prefix is the one that matters.
+
+=== Azure 5/5  ExpressRoute circuit route table (Microsoft edges) ===
+
+network       nextHop
+-------       -------
+10.100.0.0/24 10.100.0.12
+10.100.0.0/24 10.100.0.13
+10.100.1.0/24 10.100.0.12
+10.100.1.0/24 10.100.0.13
+10.200.0.0/16 169.254.188.37
+10.200.0.0/16 169.254.220.213
+10.200.0.0/16 169.254.230.161
+10.200.0.0/16 169.254.70.201
+
+
+Merged from 6 samples, one Microsoft edge each. GCP prefixes point across the interconnect links,
+Azure prefixes at the ER gateway instances in GatewaySubnet. A link missing from one run can just be sampling.
 
 === GCP 1/4  Partner Cross-Cloud Interconnect transport ===
 

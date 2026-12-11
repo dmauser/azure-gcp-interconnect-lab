@@ -67,7 +67,7 @@ They also tell you the path is genuinely private — no public hop, no NAT.
 ```powershell
 # Azure: what the ExpressRoute gateway has learned
 az network vnet-gateway list-learned-routes `
-  --name ergw-mcilab --resource-group rg-mcilab-azure `
+  --name ergw-mcilab --resource-group rg-mcilab-gcp `
   --subscription <subscription-id> --output table
 
 # GCP: the transport, the peering, and what crosses it
@@ -89,12 +89,48 @@ pwsh scripts/04-routes.ps1                  # bash: ./scripts/04-routes.sh
 pwsh scripts/04-routes.ps1 -IncludeGuest    # plus the kernel route table on both VMs
 ```
 
-It prints eight sections — four per cloud — plus an optional ninth: learned routes, BGP
-peer status, advertised routes per peer, effective routes on the Azure NIC, the GCP
-transport, the VPC peering and its custom-route flags, the routes imported/exported over
-that peering, and the VPC routing table. Each section is independent, so a half-broken
-path still yields a complete report. A full live dump is in
-[sample-routes.txt](sample-routes.txt).
+It prints nine sections — five Azure, four GCP — plus an optional tenth: learned routes,
+BGP peer status, advertised routes per peer, effective routes on the Azure NIC, the
+circuit route table at the Microsoft edges, the GCP transport, the VPC peering and its
+custom-route flags, the routes imported/exported over that peering, and the VPC routing
+table. Each section is independent, so a half-broken path still yields a complete report.
+A full live dump is in [sample-routes.txt](sample-routes.txt).
+
+If the Azure VM is deallocated (nightly auto-shutdown), the NIC effective-routes section
+says so instead of failing with `NicMustBeAttachedToRunningVm`; start the VM and re-run.
+
+## Circuit route table — the Microsoft edges
+
+The portal shows a **Routes** blade on the MultiCloud circuit itself: the routes held by
+the Microsoft edge routers *between* the two clouds, one hop before the gateway.
+
+`az network express-route list-route-tables` **does not work** on these circuits. It
+needs an `AzurePrivatePeering`, and a MultiCloud circuit has none, so it fails with
+`ExpressRouteBgpPeeringNotFound`. The blade calls a circuit-level action instead:
+
+```text
+POST {circuitId}/routeTable?api-version=2026-05-01    body: {}
+-> 202 + Location header; poll Location until 200 {"value":[{"network","nextHop"}]}
+```
+
+`az rest` does not follow that long-running operation, so `04-routes` (section Azure 5/5)
+calls it with a bearer token and polls. Each call answers from **one** Microsoft edge
+chosen by the platform (the request body is ignored), so the script samples six times and
+merges the unique rows. On a healthy lab:
+
+- **Azure prefixes** (`10.100.0.0/24`, `10.100.1.0/24`) point at the ExpressRoute gateway
+  instances in the `GatewaySubnet`.
+- **The GCP prefix** (`10.200.0.0/16`, the transport's `advertisedRoutes`) points across
+  the interconnect underlay toward the Google side, one next hop per link. A link that
+  never appears across runs is worth checking against the BGP peer status.
+- The table is exposed by the platform, not configured: there is still no peering or
+  BGP session to set up.
+
+The same circuit also exposes metrics in Azure Monitor — `MultiCloudBitsInPerSecond` /
+`MultiCloudBitsOutPerSecond` and `PerDeviceQosDropBitsIn/OutPerSecond` (non-zero means
+traffic hit the provisioned bandwidth). The
+[interconnect dashboard](../README.md#interconnect-dashboard) charts them next to the
+gateway's BGP route counts.
 
 ## Azure side — what a healthy result looks like
 
@@ -194,7 +230,7 @@ gcloud network-connectivity transports describe tr-mcilab-azure `
   --region us-east4 --project <gcp-project-id> --format="value(peeringNetwork)"
 
 # The Azure circuit's provider-side state - must be Provisioned
-az network express-route show -n erc-mcilab-gcp -g rg-mcilab-azure `
+az network express-route show -n erc-mcilab-gcp -g rg-mcilab-gcp `
   --subscription <subscription-id> --query serviceProviderProvisioningState -o tsv
 ```
 

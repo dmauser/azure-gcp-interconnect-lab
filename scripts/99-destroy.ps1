@@ -42,7 +42,8 @@ if ($tf -and $tf.resource_names) {
 else {
     Write-Host 'No Terraform outputs found - falling back to prefix-based names.' -ForegroundColor Yellow
     $prefix           = Read-Host 'Resource name prefix (e.g. mcilab)'
-    $rg               = "rg-$prefix-azure"
+    $rg               = Read-Host "Azure resource group (default rg-$prefix-gcp)"
+    if (-not $rg) { $rg = "rg-$prefix-gcp" }
     $gcpVpc           = "vpc-$prefix"
     $transportName    = "tr-$prefix-azure"
     $probeGroup       = "ci-$prefix-probe"
