@@ -569,6 +569,16 @@ Reading it:
 - **Several distinct traceroute paths is normal.** The gateway runs multiple instances and
   traceroute lands on different ones. Watch for a *new* next hop, not the count.
 
+What it looks like on the live lab with **Last 6 hours** selected. Avg RTT is about 7.7 ms
+for ICMP and 9 ms for TCP/22, with 0% failed checks and four BGP peers (one route learned
+and two advertised per peer). There is no route churn and no QoS drops. The traceroute
+tile says *No samples in range* because the latest path record is older than 6 hours
+(Connection Monitor logs path results far less often than RTT samples); widen the range to
+24 hours to see them. The probe dashboard's public IP is
+redacted.
+
+![Interconnect dashboard workbook over the last 6 hours: data plane (RTT, failed checks, jitter), control plane (BGP routes learned/advertised, churn, gateway bits/CPU/flows) and circuit/connection throughput with zero QoS drops](docs/workbook-6h.png)
+
 Workbooks are free and every panel reads data the lab already collects, so the dashboard
 adds no cost. It is Azure-only: the GCP side of the transport reports to Cloud Monitoring,
 which a workbook cannot read. The hub-vantage latency lives on the
